@@ -30,6 +30,16 @@ for (let j = 0, a = 1, c = 1; j < 96; j++) {
   POW[j] = c;
   c = (c * 10) % 97;
 }
+// Shifted views of the weight tables: INV1[digitPos] is
+// INV[digitPos + 1], and so on. The letter branch and the final
+// checksum index the tables at fixed offsets from digitPos on every
+// use, so the views drop that index arithmetic from the hot path.
+// digitPos peaks at 60 (30 body letters), well inside 96.
+const INV1 = INV.subarray(1);
+const INV3 = INV.subarray(3);
+const INV4 = INV.subarray(4);
+const INV5 = INV.subarray(5);
+const POW5 = POW.subarray(5);
 
 const name = readdirSync('/input')[0];
 const buf = readFileSync('/input/' + name);
@@ -108,56 +118,62 @@ while (i < n) {
   i++;
 
   // Rest of the line: two check digits, then alphanumerics whose values
-  // feed the weighted checksum sum in rearranged order.
-  let len = 2;
-  let v2 = 0;
-  let v3 = 0;
+  // feed the weighted checksum sum in rearranged order. charCount counts
+  // non-space characters including the two country letters already read;
+  // digitPos is the position in the rearranged digit string (a body
+  // letter occupies two positions, a digit one), which is also the
+  // index into the weight tables.
+  let charCount = 2;
+  let checkDigit1 = 0;
+  let checkDigit2 = 0;
   let sum = 0;
-  let k = 0;
+  let digitPos = 0;
   let bad = false;
   while (i < n) {
     b = buf[i++];
     if (b === 10) break;
     if (b === 32) continue;
-    len++;
-    if (len > 34) {
+    charCount++;
+    if (charCount > 34) {
       bad = true;
       while (i < n && buf[i] !== 10) i++;
       if (i < n) i++;
       break;
     }
-    if (len <= 4) {
+    if (charCount <= 4) {
+      // Positions 3-4 must be the numeric check digits; they are held
+      // back and appended to the checksum after the body, below.
       if (((b - 48) >>> 0) >= 10) {
         bad = true;
         while (i < n && buf[i] !== 10) i++;
-      if (i < n) i++;
+        if (i < n) i++;
         break;
       }
-      if (len === 3) v2 = b - 48;
-      else v3 = b - 48;
+      if (charCount === 3) checkDigit1 = b - 48;
+      else checkDigit2 = b - 48;
     } else if (((b - 48) >>> 0) < 10) {
-      sum += (b - 48) * INV[k];
-      k++;
+      sum += (b - 48) * INV[digitPos];
+      digitPos++;
     } else {
       const u = b & 223;
       if (((u - 65) >>> 0) >= 26) {
         bad = true;
         while (i < n && buf[i] !== 10) i++;
-      if (i < n) i++;
+        if (i < n) i++;
         break;
       }
-      sum += (u - 55) * INV[k + 1];
-      k += 2;
+      sum += (u - 55) * INV1[digitPos];
+      digitPos += 2;
     }
   }
 
   let valid = false;
-  if (!bad && len >= 15) {
-    sum += (c0 - 55) * INV[k + 1];
-    sum += (c1 - 55) * INV[k + 3];
-    sum += v2 * INV[k + 4];
-    sum += v3 * INV[k + 5];
-    valid = (POW[k + 5] * (sum % 97)) % 97 === 1;
+  if (!bad && charCount >= 15) {
+    // Append the held-back first four characters (country letters, then
+    // check digits) at the digit positions following the body.
+    sum += (c0 - 55) * INV1[digitPos] + (c1 - 55) * INV3[digitPos]
+      + checkDigit1 * INV4[digitPos] + checkDigit2 * INV5[digitPos];
+    valid = (POW5[digitPos] * (sum % 97)) % 97 === 1;
   }
 
   out[o++] = c0;
